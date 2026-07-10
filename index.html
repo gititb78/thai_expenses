@@ -1,0 +1,377 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>מחשבון טיול תאילנד</title>
+    
+    <!-- טעינת Tailwind CSS לעיצוב -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    
+    <!-- טעינת React ו-Babel כדי לאפשר כתיבת קוד של אפליקציות ישר ב-HTML -->
+    <script src="https://unpkg.com/react@18/umd/react.production.min.js" crossorigin></script>
+    <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js" crossorigin></script>
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+
+    <!-- הגדרות פונט ועיצוב בסיסי -->
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Heebo:wght@300;400;500;700&display=swap');
+        body {
+            font-family: 'Heebo', sans-serif;
+            background-color: #f8fafc;
+        }
+        /* הסתרת פס הגלילה למראה נקי בסרגל התאריכים */
+        .scrollbar-hide::-webkit-scrollbar {
+            display: none;
+        }
+        .scrollbar-hide {
+            -ms-overflow-style: none;
+            scrollbar-width: none;
+        }
+    </style>
+</head>
+<body>
+    <div id="root"></div>
+
+    <script type="text/babel">
+        const { useState, useEffect, useRef } = React;
+
+        // יצירת מערך התאריכים לטיול (12 ביולי עד 6 באוגוסט)
+        const generateTripDates = () => {
+          const dates = [];
+          for (let i = 12; i <= 31; i++) dates.push(`${i}.07`);
+          for (let i = 1; i <= 6; i++) dates.push(`0${i}.08`);
+          return dates;
+        };
+
+        const TRIP_DATES = generateTripDates();
+
+        // שערי חליפין משוערים (משתמשים בדולר כבסיס להמרה)
+        const RATES = {
+          USD: 1,
+          THB: 33.3,
+          ILS: 3.75 
+        };
+
+        // פונקציית המרת מטבעות
+        const convertCurrency = (amount, fromCurrency, toCurrency) => {
+          if (fromCurrency === toCurrency) return parseFloat(amount);
+          const amountInUSD = parseFloat(amount) / RATES[fromCurrency];
+          return amountInUSD * RATES[toCurrency];
+        };
+
+        // עיצוב מטבע להצגה יפה עם פסיקים וסמלים
+        const formatCurrency = (amount, currency) => {
+          if (currency === 'THB') {
+            return `฿${Math.round(amount).toLocaleString('en-US')}`;
+          }
+          if (currency === 'ILS') {
+            return `₪${Math.round(amount).toLocaleString('en-US')}`;
+          }
+          return `$${amount.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+        };
+
+        const EditIcon = () => (
+          <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 20h9"></path><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"></path></svg>
+        );
+
+        const TrashIcon = () => (
+          <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg>
+        );
+
+        function ThaiExpenseTracker() {
+          // סטייט עבור ההוצאות - טעינה מ-LocalStorage (שומר את הנתונים במכשיר)
+          const [expenses, setExpenses] = useState(() => {
+            try {
+              const saved = localStorage.getItem('thai-expenses-v2');
+              return saved ? JSON.parse(saved) : [];
+            } catch (e) {
+              return [];
+            }
+          });
+          
+          const [selectedDate, setSelectedDate] = useState(TRIP_DATES[0]);
+          const [displayCurrency, setDisplayCurrency] = useState('THB'); // מטבע לתצוגה הכללית למעלה
+          
+          // סטייט להוספת הוצאה חדשה
+          const [newName, setNewName] = useState('');
+          const [newAmount, setNewAmount] = useState('');
+          const [inputCurrency, setInputCurrency] = useState('THB'); // ברירת מחדל להכנסת הוצאה: באט
+          
+          // סטייט לעריכת הוצאה קיימת
+          const [editingId, setEditingId] = useState(null);
+          const [editName, setEditName] = useState('');
+          const [editAmount, setEditAmount] = useState('');
+          const [editCurrency, setEditCurrency] = useState('THB');
+
+          const dateScrollRef = useRef(null);
+
+          // שמירה אוטומטית לזיכרון המכשיר בכל פעם שההוצאות משתנות
+          useEffect(() => {
+            localStorage.setItem('thai-expenses-v2', JSON.stringify(expenses));
+          }, [expenses]);
+
+          // פונקציות ניהול הוצאות
+          const handleAddExpense = (e) => {
+            e.preventDefault();
+            if (!newName.trim() || !newAmount) return;
+
+            const newExpense = {
+              id: Date.now().toString(),
+              date: selectedDate,
+              name: newName.trim(),
+              amount: parseFloat(newAmount),
+              currency: inputCurrency // שומר באיזה מטבע הוכנסה ההוצאה
+            };
+
+            setExpenses([...expenses, newExpense]);
+            setNewName('');
+            setNewAmount('');
+          };
+
+          const handleDelete = (id) => {
+            if(confirm('האם בטוח למחוק הוצאה זו?')) {
+              setExpenses(expenses.filter(exp => exp.id !== id));
+            }
+          };
+
+          const startEdit = (expense) => {
+            setEditingId(expense.id);
+            setEditName(expense.name);
+            setEditAmount(expense.amount);
+            setEditCurrency(expense.currency); 
+          };
+
+          const saveEdit = () => {
+            if (!editName.trim() || !editAmount) return;
+            
+            setExpenses(expenses.map(exp => {
+              if (exp.id === editingId) {
+                return {
+                  ...exp,
+                  name: editName.trim(),
+                  amount: parseFloat(editAmount),
+                  currency: editCurrency 
+                };
+              }
+              return exp;
+            }));
+            setEditingId(null);
+          };
+
+          const dailyExpenses = expenses.filter(exp => exp.date === selectedDate);
+          
+          const dailyTotal = dailyExpenses.reduce((sum, exp) => {
+            return sum + convertCurrency(exp.amount, exp.currency, displayCurrency);
+          }, 0);
+
+          const grandTotal = expenses.reduce((sum, exp) => {
+            return sum + convertCurrency(exp.amount, exp.currency, displayCurrency);
+          }, 0);
+
+          return (
+            <div className="max-w-md mx-auto h-screen flex flex-col bg-slate-50 relative overflow-hidden text-slate-800 shadow-xl">
+              
+              {/* אזור עליון קבוע - כותרת, בחירת מטבע וגלגלת תאריכים */}
+              <header className="bg-white px-5 pt-6 pb-3 shadow-sm z-10 rounded-b-2xl shrink-0">
+                <div className="flex flex-col gap-3 mb-5">
+                  <h1 className="text-xl font-bold text-slate-900 text-center leading-tight">
+                    מחשבון טיול של משפחת כהן<br/>בתאילנד 2026 🇹🇭
+                  </h1>
+                  
+                  {/* כפתורי בחירת מטבע לתצוגה כללית */}
+                  <div className="flex justify-center">
+                    <div className="flex bg-slate-100 p-1 rounded-lg shadow-inner">
+                      <button 
+                        onClick={() => setDisplayCurrency('THB')}
+                        className={`px-3 py-1.5 text-sm font-medium rounded-md transition-all ${displayCurrency === 'THB' ? 'bg-white text-blue-600 shadow-sm' : 'text-slate-500 hover:text-slate-700'}`}
+                      >
+                        באט ฿
+                      </button>
+                      <button 
+                        onClick={() => setDisplayCurrency('USD')}
+                        className={`px-3 py-1.5 text-sm font-medium rounded-md transition-all ${displayCurrency === 'USD' ? 'bg-white text-blue-600 shadow-sm' : 'text-slate-500 hover:text-slate-700'}`}
+                      >
+                        דולר $
+                      </button>
+                      <button 
+                        onClick={() => setDisplayCurrency('ILS')}
+                        className={`px-3 py-1.5 text-sm font-medium rounded-md transition-all ${displayCurrency === 'ILS' ? 'bg-white text-blue-600 shadow-sm' : 'text-slate-500 hover:text-slate-700'}`}
+                      >
+                        שקל ₪
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
+                {/* סרגל תאריכים נגלל */}
+                <div 
+                  ref={dateScrollRef}
+                  className="flex overflow-x-auto gap-2 pb-2 snap-x scrollbar-hide"
+                  dir="ltr" /* שינוי כיוון כדי שהגלילה תעבוד טבעי משמאל לימין בימים */
+                >
+                  {TRIP_DATES.map(date => (
+                    <button
+                      key={date}
+                      onClick={() => setSelectedDate(date)}
+                      className={`snap-center shrink-0 px-4 py-2 rounded-full text-sm font-semibold transition-colors border ${
+                        selectedDate === date 
+                          ? 'bg-blue-600 text-white border-blue-600 shadow-md' 
+                          : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
+                      }`}
+                    >
+                      {date}
+                    </button>
+                  ))}
+                </div>
+              </header>
+
+              {/* אזור מרכזי - רשימת הוצאות (נגלל) */}
+              <main className="flex-1 overflow-y-auto p-5 pb-36">
+                <div className="flex justify-between items-center mb-4">
+                  <h2 className="text-lg font-semibold text-slate-700">
+                    הוצאות עבור ה- {selectedDate}
+                  </h2>
+                </div>
+                
+                {dailyExpenses.length === 0 ? (
+                  <div className="text-center text-slate-400 mt-10">
+                    <div className="text-5xl mb-3">🌴</div>
+                    <p className="text-lg">אין הוצאות בתאריך זה.<br/>תהנו מהחופשה!</p>
+                  </div>
+                ) : (
+                  <div className="space-y-3">
+                    {dailyExpenses.map(expense => (
+                      <div key={expense.id} className="bg-white p-4 rounded-xl shadow-sm border border-slate-100 transition-all hover:shadow-md">
+                        
+                        {/* מצב עריכה */}
+                        {editingId === expense.id ? (
+                          <div className="flex flex-col gap-3">
+                            <input 
+                              type="text" 
+                              value={editName}
+                              onChange={(e) => setEditName(e.target.value)}
+                              className="w-full bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+                              placeholder="שם ההוצאה"
+                            />
+                            <div className="flex items-center gap-2">
+                              <select
+                                value={editCurrency}
+                                onChange={(e) => setEditCurrency(e.target.value)}
+                                className="bg-slate-50 border border-slate-200 rounded-lg px-2 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+                              >
+                                <option value="THB">฿ באט</option>
+                                <option value="USD">$ דולר</option>
+                              </select>
+                              <input 
+                                type="number" 
+                                value={editAmount}
+                                onChange={(e) => setEditAmount(e.target.value)}
+                                className="w-full bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+                                placeholder="סכום"
+                                min="0"
+                                step="any"
+                              />
+                            </div>
+                            <div className="flex justify-end gap-2 mt-1">
+                              <button onClick={() => setEditingId(null)} className="px-3 py-1.5 text-sm text-slate-500 hover:bg-slate-100 rounded-lg">ביטול</button>
+                              <button onClick={saveEdit} className="px-3 py-1.5 text-sm bg-blue-100 text-blue-700 font-medium rounded-lg hover:bg-blue-200">שמור</button>
+                            </div>
+                          </div>
+                        ) : (
+                          
+                          /* מצב תצוגה רגיל */
+                          <div className="flex justify-between items-center">
+                            <div className="flex-1">
+                              <h3 className="font-medium text-slate-800">{expense.name}</h3>
+                              <p className="text-blue-600 font-bold mt-0.5 text-lg">
+                                {formatCurrency(convertCurrency(expense.amount, expense.currency, displayCurrency), displayCurrency)}
+                              </p>
+                              {/* מראה את הסכום המקורי בקטן אם התצוגה הנוכחית היא במטבע אחר */}
+                              {displayCurrency !== expense.currency && (
+                                <span className="text-xs text-slate-400">
+                                  ({formatCurrency(expense.amount, expense.currency)})
+                                </span>
+                              )}
+                            </div>
+                            <div className="flex gap-1 border border-slate-100 rounded-lg bg-slate-50">
+                              <button onClick={() => startEdit(expense)} className="p-2.5 text-slate-400 hover:text-blue-600 hover:bg-blue-100 rounded-r-lg transition-colors">
+                                <EditIcon />
+                              </button>
+                              <div className="w-px bg-slate-200"></div>
+                              <button onClick={() => handleDelete(expense.id)} className="p-2.5 text-slate-400 hover:text-red-500 hover:bg-red-100 rounded-l-lg transition-colors">
+                                <TrashIcon />
+                              </button>
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </main>
+
+              {/* אזור תחתון קבוע - הוספה וסיכומים */}
+              <div className="absolute bottom-0 w-full bg-white rounded-t-3xl shadow-[0_-15px_30px_-15px_rgba(0,0,0,0.15)] z-20">
+                
+                {/* טופס הוספת הוצאה */}
+                <form onSubmit={handleAddExpense} className="p-4 flex gap-2">
+                  <input 
+                    type="text" 
+                    placeholder="על מה שילמנו?" 
+                    value={newName}
+                    onChange={(e) => setNewName(e.target.value)}
+                    className="flex-1 bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 focus:bg-white transition-all shadow-sm"
+                    required
+                  />
+                  <div className="flex bg-slate-50 border border-slate-200 rounded-xl overflow-hidden focus-within:ring-2 focus-within:ring-blue-500 focus-within:bg-white transition-all w-32 shrink-0 shadow-sm">
+                    <select
+                      value={inputCurrency}
+                      onChange={(e) => setInputCurrency(e.target.value)}
+                      className="bg-slate-100 text-slate-700 text-sm font-bold px-2 focus:outline-none cursor-pointer border-l border-slate-200"
+                    >
+                      <option value="THB">฿</option>
+                      <option value="USD">$</option>
+                    </select>
+                    <input 
+                      type="number" 
+                      placeholder="סכום" 
+                      value={newAmount}
+                      onChange={(e) => setNewAmount(e.target.value)}
+                      className="w-full bg-transparent px-2 py-3 text-sm focus:outline-none min-w-0"
+                      required
+                      min="0"
+                      step="any"
+                    />
+                  </div>
+                  <button 
+                    type="submit" 
+                    className="bg-blue-600 text-white w-12 flex items-center justify-center rounded-xl hover:bg-blue-700 shadow-md transition-all active:scale-95 shrink-0"
+                  >
+                    <svg xmlns="http://www.w3.org/2000/svg" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
+                  </button>
+                </form>
+
+                {/* סיכומים קבועים בתחתית */}
+                <div className="bg-slate-900 text-white px-6 py-5 flex justify-between items-center pb-8 lg:pb-5">
+                  <div className="flex-1 text-center">
+                    <p className="text-slate-400 text-xs font-medium mb-1">סה״כ ל-{selectedDate}</p>
+                    <p className="text-xl font-bold text-white">{formatCurrency(dailyTotal, displayCurrency)}</p>
+                  </div>
+                  <div className="w-px h-10 bg-slate-700 mx-4"></div>
+                  <div className="flex-1 text-center">
+                    <p className="text-slate-400 text-xs font-medium mb-1">כל הטיול עד כה</p>
+                    <p className="text-xl font-bold text-green-400">{formatCurrency(grandTotal, displayCurrency)}</p>
+                  </div>
+                </div>
+              </div>
+              
+            </div>
+          );
+        }
+
+        const root = ReactDOM.createRoot(document.getElementById('root'));
+        root.render(<ThaiExpenseTracker />);
+    </script>
+</body>
+</html>
